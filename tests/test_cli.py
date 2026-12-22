@@ -5,6 +5,7 @@ import logging
 from unittest.mock import patch
 
 import pytest
+import requests
 
 from health_checker import cli as cli_module
 
@@ -118,7 +119,7 @@ def test_custom_settings_and_verbose_output(cli, capsys):
 def test_invalid_timeouts_exit_two(cli, capsys):
     url = "http://service.test/health"
 
-    for timeout in ("0", "-1", "nan", "inf", "fast"):
+    for timeout in ("0", "-1", "nan", "inf", "fast", "300.001", "1e30"):
         with patch.object(cli, "check_targets") as batch:
             with pytest.raises(SystemExit) as error:
                 cli.main([url, "--timeout", timeout])
@@ -129,6 +130,45 @@ def test_invalid_timeouts_exit_two(cli, capsys):
         assert captured.out == ""
         assert "--timeout" in captured.err
         batch.assert_not_called()
+
+
+def test_maximum_timeout_is_accepted(cli):
+    url = "http://service.test/health"
+    with patch.object(cli, "check_targets", return_value={"all_ok": True}) as batch:
+        assert cli.main([url, "--timeout", "300", "--format", "json"]) == 0
+
+    batch.assert_called_once_with(
+        [url], timeout=300.0, check_mode="text", expected_text="healthy"
+    )
+
+
+@pytest.mark.parametrize(
+    ("mode", "output_format"), [("text", "text"), ("json", "json")]
+)
+def test_request_failure_redacts_url_in_reports_and_logs(cli, capsys, mode, output_format):
+    raw_url = (
+        "https://sample-user:sample-password@service.test:8443/health"
+        "?access_token=sample-token&nonce=sample-nonce#sample-fragment"
+    )
+    display_url = "https://service.test:8443/health?[REDACTED]"
+    error = requests.exceptions.ConnectionError(f"Request to {raw_url} failed")
+
+    with patch("health_checker.checks.requests.get", side_effect=error) as get:
+        code = cli.main(
+            [raw_url, "--check-mode", mode, "--format", output_format, "--verbose"]
+        )
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert display_url in captured.out
+    assert display_url in captured.err
+    assert "WARNING" in captured.err
+    assert "Request failed: ConnectionError" in captured.out
+    secrets = ("sample-user", "sample-password", "sample-token", "sample-nonce", "sample-fragment")
+    for secret in secrets:
+        assert secret not in captured.out
+        assert secret not in captured.err
+    get.assert_called_once_with(raw_url, timeout=2.0, allow_redirects=False)
 
 
 def test_blank_text_is_rejected_in_text_mode(cli, capsys):

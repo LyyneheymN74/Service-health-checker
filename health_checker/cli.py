@@ -2,12 +2,12 @@
 
 import argparse
 import logging
-from math import isfinite
 
-from .checks import check_targets
+from .checks import check_targets, redact_url
 from .reports import format_batch_report, format_json_report
 
 logger = logging.getLogger(__name__)
+MAX_TIMEOUT = 300
 
 
 def configure_logging(verbose=False):
@@ -27,13 +27,14 @@ def build_parser():
     parser.add_argument(
         "--expected-text",
         default="healthy",
-        help="Case-sensitive substring required in text mode (default: %(default)s)",
+        help="Exact body text after trimming whitespace (default: %(default)s)",
     )
     parser.add_argument(
         "--timeout",
         type=float,
         default=2.0,
-        help="Positive finite request timeout in seconds (default: %(default)s)",
+        help=f"Request timeout in seconds, greater than 0 and at most {MAX_TIMEOUT} "
+        "(default: %(default)s)",
     )
     parser.add_argument(
         "--format",
@@ -50,13 +51,13 @@ def build_parser():
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
-    if not isfinite(args.timeout) or args.timeout <= 0:
-        parser.error("--timeout must be a finite number greater than 0.")
+    if not 0 < args.timeout <= MAX_TIMEOUT:
+        parser.error(f"--timeout must be greater than 0 and at most {MAX_TIMEOUT} seconds.")
     if args.check_mode == "text" and not args.expected_text.strip():
         parser.error("--expected-text must contain at least one non-whitespace character.")
 
     configure_logging(args.verbose)
-    logger.info("Checking endpoints: %s", ", ".join(args.urls))
+    logger.info("Checking endpoints: %s", ", ".join(redact_url(url) for url in args.urls))
     summary = check_targets(
         args.urls,
         timeout=args.timeout,

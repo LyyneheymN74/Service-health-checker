@@ -1,49 +1,66 @@
 """Check HTTP responses and summarize results in input order."""
 
 import logging
+from urllib.parse import urlsplit, urlunsplit
 
 import requests
 
 logger = logging.getLogger(__name__)
 
 
+def redact_url(url):
+    """Return an endpoint label with userinfo, query data, and fragments removed."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "[invalid URL]"
+
+    host = parts.netloc.rpartition("@")[2]
+    if parts.scheme not in ("http", "https") or not host:
+        return "[invalid URL]"
+
+    query = "[REDACTED]" if parts.query else ""
+    return urlunsplit((parts.scheme, host, parts.path, query, ""))
+
+
 def check_url(url, timeout=2.0, expected_text="healthy"):
-    """Check for HTTP 200 and a case-sensitive substring in the body."""
+    """Check for HTTP 200 and an exact, case-sensitive match after trimming."""
+    display_url = redact_url(url)
     try:
         response = requests.get(url, timeout=timeout, allow_redirects=False)
     except requests.exceptions.Timeout:
         return {
-            "url": url,
+            "url": display_url,
             "ok": False,
             "status_code": None,
             "reason": f"Request timeout after {timeout} seconds",
         }
     except requests.exceptions.RequestException as error:
         return {
-            "url": url,
+            "url": display_url,
             "ok": False,
             "status_code": None,
-            "reason": f"Request failed: {error}",
+            "reason": f"Request failed: {type(error).__name__}",
         }
 
     if response.status_code != 200:
         return {
-            "url": url,
+            "url": display_url,
             "ok": False,
             "status_code": response.status_code,
             "reason": f"Expected HTTP 200, got {response.status_code}",
         }
 
-    if expected_text not in response.text:
+    if response.text.strip() != expected_text.strip():
         return {
-            "url": url,
+            "url": display_url,
             "ok": False,
             "status_code": response.status_code,
-            "reason": f"Expected text '{expected_text}' was not found",
+            "reason": "Response body did not match the expected text",
         }
 
     return {
-        "url": url,
+        "url": display_url,
         "ok": True,
         "status_code": response.status_code,
         "reason": "Status and content matched",
@@ -72,26 +89,27 @@ def validate_health_payload(payload):
 
 def check_json_url(url, timeout=2.0):
     """Check for HTTP 200 and validate the JSON health payload."""
+    display_url = redact_url(url)
     try:
         response = requests.get(url, timeout=timeout, allow_redirects=False)
     except requests.exceptions.Timeout:
         return {
-            "url": url,
+            "url": display_url,
             "ok": False,
             "status_code": None,
             "reason": f"Request timeout after {timeout} seconds",
         }
     except requests.exceptions.RequestException as error:
         return {
-            "url": url,
+            "url": display_url,
             "ok": False,
             "status_code": None,
-            "reason": f"Request failed: {error}",
+            "reason": f"Request failed: {type(error).__name__}",
         }
 
     if response.status_code != 200:
         return {
-            "url": url,
+            "url": display_url,
             "ok": False,
             "status_code": response.status_code,
             "reason": f"Expected HTTP 200, got {response.status_code}",
@@ -101,7 +119,7 @@ def check_json_url(url, timeout=2.0):
         payload = response.json()
     except requests.exceptions.JSONDecodeError:
         return {
-            "url": url,
+            "url": display_url,
             "ok": False,
             "status_code": response.status_code,
             "reason": "Response body is not valid JSON",
@@ -109,7 +127,7 @@ def check_json_url(url, timeout=2.0):
 
     validation = validate_health_payload(payload)
     return {
-        "url": url,
+        "url": display_url,
         "ok": validation["ok"],
         "status_code": response.status_code,
         "reason": validation["reason"],
@@ -138,7 +156,8 @@ def check_targets(urls, timeout=2.0, check_mode="text", expected_text="healthy")
     """Check each supplied URL, retaining failures and repeated URLs."""
     results = []
     for url in urls:
-        logger.info("Checking %s", url)
+        display_url = redact_url(url)
+        logger.info("Checking %s", display_url)
         if check_mode == "text":
             result = check_url(url, timeout=timeout, expected_text=expected_text)
         else:
@@ -146,8 +165,8 @@ def check_targets(urls, timeout=2.0, check_mode="text", expected_text="healthy")
 
         results.append(result)
         if result["ok"]:
-            logger.info("Check passed for %s: %s", url, result["reason"])
+            logger.info("Check passed for %s: %s", display_url, result["reason"])
         else:
-            logger.warning("Check failed for %s: %s", url, result["reason"])
+            logger.warning("Check failed for %s: %s", display_url, result["reason"])
 
     return summarize_results(results)

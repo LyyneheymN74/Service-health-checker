@@ -19,10 +19,10 @@ def block_real_http():
 
 def test_text_check_success():
     url = "http://service.test/health"
-    response = Mock(status_code=200, text="service ready")
+    response = Mock(status_code=200, text=" service ready\n")
 
     with patch("health_checker.checks.requests.get", return_value=response) as get:
-        result = checks.check_url(url, timeout=0.7, expected_text="ready")
+        result = checks.check_url(url, timeout=0.7, expected_text="service ready")
 
     assert result == {
         "url": url,
@@ -31,6 +31,25 @@ def test_text_check_success():
         "reason": "Status and content matched",
     }
     get.assert_called_once_with(url, timeout=0.7, allow_redirects=False)
+
+
+@pytest.mark.parametrize(
+    ("body", "ok"),
+    [
+        ("healthy", True),
+        (" healthy\r\n", True),
+        ("unhealthy", False),
+        ("not healthy", False),
+        ("Healthy", False),
+    ],
+)
+def test_default_text_check_requires_exact_body(body, ok):
+    response = Mock(status_code=200, text=body)
+    with patch("health_checker.checks.requests.get", return_value=response):
+        result = checks.check_url("http://service.test/health")
+
+    assert result["ok"] is ok
+    assert result["status_code"] == 200
 
 
 def test_text_check_wrong_content():
@@ -44,7 +63,7 @@ def test_text_check_wrong_content():
         "url": url,
         "ok": False,
         "status_code": 200,
-        "reason": "Expected text 'ready' was not found",
+        "reason": "Response body did not match the expected text",
     }
     get.assert_called_once_with(url, timeout=0.7, allow_redirects=False)
 
@@ -95,8 +114,7 @@ def test_checkers_handle_connection_error():
         assert result["url"] == url
         assert result["ok"] is False
         assert result["status_code"] is None
-        assert "Request failed" in result["reason"]
-        assert "connection refused" in result["reason"]
+        assert result["reason"] == "Request failed: ConnectionError"
         get.assert_called_once_with(url, timeout=0.7, allow_redirects=False)
 
 

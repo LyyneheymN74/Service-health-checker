@@ -33,15 +33,16 @@ python -m health_checker.cli https://api.example/ready https://worker.example/re
 ```
 
 Both modes require HTTP 200. Redirects are treated as non-200 responses. Text
-mode looks for a case-sensitive substring. JSON mode requires an object with
-`"status": "ok"` and `"ready": true` (a JSON boolean). Extra fields are allowed.
+mode compares the entire body with the expected text, trimming surrounding
+whitespace from both. The match is case-sensitive. JSON mode requires an object
+with `"status": "ok"` and `"ready": true` (a JSON boolean). Extra fields are allowed.
 
 | Argument | Behavior | Default |
 | --- | --- | --- |
 | `urls` | One or more HTTP or HTTPS URLs | Required |
 | `--check-mode` | Inspect the response as `text` or `json` | `text` |
-| `--expected-text` | Nonblank substring to find in text mode | `healthy` |
-| `--timeout` | Positive, finite request timeout in seconds | `2.0` |
+| `--expected-text` | Nonblank text that must match the entire trimmed body | `healthy` |
+| `--timeout` | Request timeout in seconds, greater than 0 and at most 300 | `2.0` |
 | `--format` | Render the report as `text` or `json` | `text` |
 | `--verbose` | Log progress and successful checks | Off |
 
@@ -64,6 +65,10 @@ The JSON report contains `total`, `healthy`, `failed`, `all_ok`, and `results`.
 Each result has `url`, `ok`, `status_code`, and `reason`. A request error or
 timeout has `null` for `status_code`. Body validation failures retain the HTTP
 status.
+
+Reports and logs omit credentials and fragments from URLs and replace query
+strings with `[REDACTED]`. HTTP requests still use the original URLs. Request
+failures show the exception type because exception messages can contain URLs.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -101,7 +106,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-The 37 tests cover payload validation, mocked HTTP responses, batch behavior,
+The tests cover payload validation, mocked HTTP responses, batch behavior,
 and CLI arguments and output. They run without a server. The
 [GitHub Actions workflow](.github/workflows/tests.yml) runs the same suite on
 pushes and pull requests.
